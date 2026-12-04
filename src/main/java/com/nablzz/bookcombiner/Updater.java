@@ -39,7 +39,7 @@ public final class Updater {
     private Updater() {}
 
     private static final String MOD_ID = "bookcombiner";
-    private static final String API = "https://api.github.com/repos/Ilikebiscoff/book-combiner/releases/tags/latest-build";
+    private static final String API = "https://api.github.com/repos/Ilikebiscoff/book/releases/tags/latest-build";
     private static final Pattern ASSET = Pattern.compile("^book-combiner-(\\d+)\\.(\\d+)\\.(\\d+)\\.jar$");
     private static final long MAX_BYTES = 32L * 1024 * 1024;
 
