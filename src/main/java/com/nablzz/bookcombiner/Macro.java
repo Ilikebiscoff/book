@@ -1,6 +1,7 @@
 package com.nablzz.bookcombiner;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -39,7 +40,8 @@ public final class Macro {
     private static Step cur;
     private static long t0, nextClick, sessionStart, cycleStart;
     private static boolean running, paused;
-    private static int limit, made, level, before, combining;
+    private static int limit, made, level, combining;
+    private static boolean savedPauseOnFocus;
     private static double coins;
     public static volatile String status = "Idle";
     private static volatile String chatError;
@@ -88,7 +90,12 @@ public final class Macro {
         made = 0;
         coins = 0;
         chatError = null;
+        fixes = 0;
+        backoffUntil = 0;
         sessionStart = System.currentTimeMillis();
+        var opts = Minecraft.getInstance().options; // keep running when the window isn't focused
+        savedPauseOnFocus = opts.pauseOnLostFocus;
+        opts.pauseOnLostFocus = false;
         Bazaar.refresh();
         say("§aStarted: §e" + Config.I.enchant + "§a books" + (limit > 0 ? " (" + limit + " runs)" : "")
                 + ". §7END = stop, HOME = pause.");
@@ -102,6 +109,7 @@ public final class Macro {
         cur = null;
         Aim.cancel();
         var mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = savedPauseOnFocus;
         if (mc.player != null && open()) mc.player.closeContainer();
         Config c = Config.I;
         c.lifeBooks += made;
@@ -127,6 +135,7 @@ public final class Macro {
         if (m.contains("cookie buff")) chatError = "You need an active Booster Cookie for /anvil (or use a placed anvil).";
         else if (m.contains("enough") && (m.contains("experience") || m.contains("levels"))) chatError = "Not enough XP levels to combine.";
         else if (m.contains("inventory is full")) chatError = "Inventory is full.";
+        else if (m.contains("slow down")) slowDown();
     }
 
     // ---- frame loop ----------------------------------------------------------------------------------------
@@ -145,6 +154,8 @@ public final class Macro {
             return;
         }
         if (paused) return;
+        // Unattended: a pause menu that opened because the window lost focus would block every click.
+        if (mc.gui.screen() instanceof PauseScreen && !mc.isWindowActive()) mc.gui.setScreen(null);
         try {
             step();
         } catch (Exception e) {
@@ -157,15 +168,17 @@ public final class Macro {
         long now = System.currentTimeMillis();
         if (cur == null) {
             Step s = queue.peekFirst();
-            if (s == null || (s.click && now < nextClick)) return;
+            if (s == null || (s.click && now < Math.max(nextClick, backoffUntil))) return;
             cur = queue.pollFirst();
             t0 = now;
             status = cur.name;
-            if (cur.click) nextClick = now + cur.gap;
+            if (cur.click) nextClick = now + cur.gap + Timing.extraGap();
             if (cur.act != null) cur.act.run();
             return;
         }
-        if (cur.done.getAsBoolean()) {
+        boolean done = cur.done.getAsBoolean();
+        if (cur == null) return; // the step stopped or restarted the macro
+        if (done) {
             if (cur.measure) Timing.sample(now - t0);
             if (cur.after != null) cur.after.accept(cur.maxRetries - cur.retries[0]);
             cur = null;
@@ -174,8 +187,7 @@ public final class Macro {
                 queue.addFirst(cur);
                 cur = null;
             } else {
-                if (cur.name.equals(PREVIEW)) learnCap();
-                else stop("Server didn't respond at: " + cur.name, false);
+                recover("the server didn't respond at: " + cur.name);
             }
         }
     }
@@ -307,83 +319,193 @@ public final class Macro {
         return open() && isAnvilMenu() && size() >= 54 && !item(COMBINE).isEmpty();
     }
 
+    // ---- the anvil: scan the GUI every frame, work out what's wrong / what's next, do ONE click ----------------
+
+    private static long waitUntil, backoffUntil, actedAt, pairSince, previewAt, slowDownAt;
+    private static String lastSnap = "";
+    private static int stuck, previewTries, combineClicks, fixes;
+
+    /** One step that drives the whole anvil. It doesn't follow a script: every frame it looks at the menu. */
     private static void combine() {
+        waitUntil = actedAt = pairSince = previewAt = 0;
+        lastSnap = "";
+        stuck = previewTries = combineClicks = 0;
+        first(List.of(new Step("Combining", null, Macro::anvilTick, Long.MAX_VALUE, new int[]{0}, 0, false, false, null, 0)));
+    }
+
+    /** What the anvil and inventory look like; any change means the server answered our last click. */
+    private static String snapshot() {
+        StringBuilder sb = new StringBuilder();
+        for (ItemStack st : new ItemStack[]{item(LEFT), item(RIGHT), item(RESULT), carried()})
+            sb.append(st.isEmpty() ? "-" : st.getItem() + "x" + st.getCount() + ":" + lvl(st)).append('|');
+        for (var e : books(size(), size() + 36).entrySet()) sb.append(e.getKey()).append('=').append(e.getValue()).append(';');
+        return sb.toString();
+    }
+
+    private static int lvl(ItemStack st) {
+        return Books.level(st, Config.I.enchant);
+    }
+
+    private static String text(ItemStack st) {
+        if (st.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(Books.plain(st.getHoverName().getString()));
+        for (String l : Books.lore(st)) sb.append(' ').append(l);
+        return sb.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private static long gap() {
+        return Config.I.clickGapMs + Timing.extraGap();
+    }
+
+    /** Returns true when the anvil is finished (or the macro stopped / is recovering). */
+    private static boolean anvilTick() {
+        long now = System.currentTimeMillis();
+        if (!open() || !isAnvilMenu()) {
+            recover("the anvil menu closed");
+            return true;
+        }
+        String snap = snapshot();
+        if (!snap.equals(lastSnap)) { // the server did something
+            if (actedAt > 0) Timing.sample(now - actedAt);
+            actedAt = 0;
+            lastSnap = snap;
+            stuck = 0;
+            waitUntil = Math.min(waitUntil, now + gap());
+        }
+        if (now < Math.max(waitUntil, backoffUntil)) return false;
+
+        ItemStack hand = carried(), l = item(LEFT), r = item(RIGHT), res = item(RESULT);
+        int ll = lvl(l), rl = lvl(r), hl = lvl(hand);
         TreeMap<Integer, List<Integer>> mine = books(size(), size() + 36);
-        List<Integer> pair = null;
+
+        // 1. Something on the cursor: put it where it belongs.
+        if (!hand.isEmpty()) {
+            boolean partner = hl > 0 && mine.containsKey(hl);
+            if (hl > 0 && l.isEmpty() && r.isEmpty() && partner) return act(LEFT, ContainerInput.PICKUP, "Placing books", now);
+            if (hl > 0 && r.isEmpty() && ll == hl) return act(RIGHT, ContainerInput.PICKUP, "Placing books", now);
+            List<Integer> free = freeSlots();
+            if (free.isEmpty()) {
+                stop("No free inventory slot for the book on your cursor.", false);
+                return true;
+            }
+            return act(free.get(0), ContainerInput.PICKUP, "Putting book away", now);
+        }
+        // 2. Wrong things in the anvil: take them out.
+        if (!l.isEmpty() && ll == 0) return act(LEFT, ContainerInput.QUICK_MOVE, "Fixing: removing wrong item", now);
+        if (!r.isEmpty() && rl == 0) return act(RIGHT, ContainerInput.QUICK_MOVE, "Fixing: removing wrong item", now);
+        if (ll > 0 && rl > 0 && ll != rl) return act(RIGHT, ContainerInput.QUICK_MOVE, "Fixing: books of different levels", now);
+        if (ll == 0 && rl > 0) return act(RIGHT, ContainerInput.QUICK_MOVE, "Fixing: book in the wrong slot", now);
+        if (!(ll > 0 && rl > 0)) pairSince = previewAt = 0;
+
+        // 3. Combined: the result is waiting and both inputs are gone. Take it.
+        if (Books.isBook(res) && l.isEmpty() && r.isEmpty()) {
+            if (combineClicks > 0) Timing.combineDone(combineClicks - 1);
+            combineClicks = previewTries = 0;
+            return act(RESULT, ContainerInput.PICKUP, "Taking result", now);
+        }
+        // 4. A pair is in place.
+        if (ll > 0 && rl > 0) {
+            if (pairSince == 0) pairSince = now;
+            String button = text(item(COMBINE));
+            if (button.contains("don't have enough") || button.contains("not enough")) {
+                stop("Not enough XP levels to combine.", false);
+                return true;
+            }
+            if (Books.isBook(res)) { // the preview is up: wait the learned delay, then ONE left click
+                if (previewAt == 0) {
+                    previewAt = now;
+                    Timing.sample(now - pairSince);
+                }
+                if (now - previewAt < Timing.combineDelay()) return false;
+                combineClicks++;
+                act(COMBINE, ContainerInput.PICKUP, "Combining", now);
+                waitUntil = now + Timing.anvilRetry(); // re-clicked only if nothing changed by then
+                return false;
+            }
+            if (now - pairSince < Math.max(2500, Timing.serverTimeout())) {
+                status = "Waiting for preview";
+                return false;
+            }
+            // No preview. Read the anvil to find out why.
+            String why = text(res);
+            boolean refused = why.contains("max") || why.contains("cannot") || why.contains("can't")
+                    || why.contains("too high") || why.contains("not compatible") || why.contains("invalid");
+            boolean lag = now - slowDownAt < 15_000;
+            if (refused || (++previewTries >= 4 && !lag) || previewTries >= 8) {
+                learnCap(ll, refused ? why : "no result appeared after 4 tries");
+                return true;
+            }
+            say("§eNo preview yet" + (lag ? " (server said slow down)" : "") + ", re-placing the books (try " + previewTries + ")...");
+            pairSince = 0;
+            backoffUntil = now + 400L * previewTries;
+            return act(RIGHT, ContainerInput.QUICK_MOVE, "Fixing: re-placing books", now);
+        }
+        // 5. One book on the left: add its partner, or take it out if there is none.
+        if (ll > 0) {
+            List<Integer> p = mine.get(ll);
+            if (p != null) return act(p.get(0), ContainerInput.PICKUP, "Placing books", now);
+            return act(LEFT, ContainerInput.QUICK_MOVE, "Fixing: book without a partner", now);
+        }
+        // 6. Empty anvil: start the next pair, or go and deposit.
         for (var e : mine.entrySet()) {
             if (e.getValue().size() >= 2) {
-                pair = e.getValue();
-                break;
+                combining = e.getKey();
+                return act(e.getValue().get(0), ContainerInput.PICKUP, "Placing books", now);
             }
         }
-        if (pair == null) { // one book left: deposit it
-            List<Step> l = new ArrayList<>();
-            l.add(close());
-            l.addAll(visit("output chest", Config.I.output, () -> !isAnvilMenu(), Macro::deposit));
-            first(l);
+        fixes = 0;
+        List<Step> out = new ArrayList<>();
+        out.add(close());
+        out.addAll(visit("output chest", Config.I.output, () -> !isAnvilMenu(), Macro::deposit));
+        first(out);
+        return true;
+    }
+
+    /** One click, then wait for the server to change something (or retry when it doesn't). */
+    private static boolean act(int slot, ContainerInput kind, String name, long now) {
+        if (++stuck > 8) {
+            recover("the anvil stopped responding (" + name + ")");
+            return true;
+        }
+        status = name;
+        clickSlot(slot, kind);
+        actedAt = now;
+        waitUntil = now + Timing.serverTimeout();
+        return false;
+    }
+
+    /** Hypixel said "Whoa! Slow down there!": back off and click a bit slower from now on. */
+    public static void slowDown() {
+        slowDownAt = System.currentTimeMillis();
+        backoffUntil = slowDownAt + 1500;
+        Timing.slowedDown();
+    }
+
+    /** Something went wrong: close everything, wait, and start the cycle again (books in the inventory are finished first). */
+    private static void recover(String why) {
+        if (++fixes > 6) {
+            stop("Gave up after 6 automatic fixes. Last problem: " + why, false);
             return;
         }
-        before = count();
-        combining = levelOf(mine, pair);
-        int a = pair.get(0), b = pair.get(1);
-        BooleanSupplier holding = () -> !carried().isEmpty();
-        first(List.of(
-                click("Placing books", a, ContainerInput.PICKUP, holding),
-                click("Placing books", LEFT, ContainerInput.PICKUP, () -> carried().isEmpty() && Books.isBook(item(LEFT))),
-                click("Placing books", b, ContainerInput.PICKUP, holding),
-                click("Placing books", RIGHT, ContainerInput.PICKUP, () -> carried().isEmpty() && Books.isBook(item(RIGHT))),
-                // PING WAIT: Hypixel only shows the preview once the server has accepted both books.
-                // no preview at all = Hypixel won't combine these two books (or the server lagged badly)
-                server(PREVIEW, null, () -> Books.isBook(item(RESULT)), Math.max(2500, Timing.serverTimeout()), 0, false, null),
-                s("Waiting for server", null, () -> System.currentTimeMillis() - t0 >= Timing.combineDelay(), 60_000, 0, false),
-                // re-clicks quickly if the server ignored it; each re-click teaches Timing a longer delay
-                // ONE normal left click on the anvil. It's only clicked again if, after a ping-based wait, both
-                // books are still sitting there (the server ignored the click) - never once the combine went through.
-                server("Combining", Macro::clickAnvil, Macro::combined, Timing.anvilRetry(), 6, true, Timing::combineDone),
-                click("Taking result", RESULT, ContainerInput.PICKUP, () -> Books.isBook(carried()) || stored()),
-                s("Taking result", Macro::storeCarried, Macro::stored, Timing.serverTimeout(), 0, true),
-                s("Combining", Macro::combine, () -> true)));
+        say("§eProblem: " + why + ". Fixing it automatically (" + fixes + "/6)...");
+        queue.clear();
+        cur = null;
+        backoffUntil = System.currentTimeMillis() + 1000 + Timing.ping() * 2L;
+        var mc = Minecraft.getInstance();
+        if (mc.gui.screen() != null) mc.player.closeContainer();
+        queue.add(s("Recovering", null, () -> System.currentTimeMillis() >= backoffUntil, 10_000, 0, false));
+        queue.add(s("Restarting", Macro::cycle, () -> true));
     }
 
-    private static final String PREVIEW = "Waiting for preview";
-
-    private static int levelOf(TreeMap<Integer, List<Integer>> m, List<Integer> pair) {
-        for (var e : m.entrySet()) if (e.getValue() == pair) return e.getKey();
-        return 0;
-    }
-
-    /** The anvil showed no result for two books of level {@code combining}: remember the limit for this enchant. */
-    private static void learnCap() {
+    /** The anvil really refused two books of this level: remember the limit for this enchant. */
+    private static void learnCap(int lv, String why) {
         Config c = Config.I;
-        if (combining > 0) {
-            c.anvilCap(c.enchant); // makes sure the map exists
-            c.anvilCap.put(Books.norm(c.enchant), combining);
-            Config.save();
-        }
-        stop("The anvil won't combine two " + c.enchant + " " + Books.roman(combining) + " books (no result appeared). "
-                + "Saved: the catalogue now stops " + c.enchant + " at " + Books.roman(combining)
-                + ". If that was just lag, reset it in the catalogue.", false);
-    }
-
-    private static void clickAnvil() {
-        if (Books.isBook(item(LEFT)) && Books.isBook(item(RIGHT)) && carried().isEmpty()) {
-            clickSlot(COMBINE, ContainerInput.PICKUP); // PICKUP + button 0 = a single left click
-        }
-    }
-
-    private static boolean combined() {
-        return carried().isEmpty() && !Books.isBook(item(LEFT)) && !Books.isBook(item(RIGHT)) && Books.isBook(item(RESULT));
-    }
-
-    private static boolean stored() {
-        return carried().isEmpty() && !Books.isBook(item(RESULT)) && count() == before - 1;
-    }
-
-    private static void storeCarried() {
-        if (carried().isEmpty()) return; // Hypixel already moved it
-        List<Integer> free = freeSlots();
-        if (free.isEmpty()) stop("No free slot for the combined book.", false);
-        else clickSlot(free.get(0), ContainerInput.PICKUP);
+        c.anvilCap(c.enchant); // makes sure the map exists
+        c.anvilCap.put(Books.norm(c.enchant), lv);
+        Config.save();
+        stop("The anvil won't combine two " + c.enchant + " " + Books.roman(lv) + " books (" + why + "). "
+                + "Saved: the catalogue now stops " + c.enchant + " at " + Books.roman(lv)
+                + ". If that was wrong, reset it in the catalogue.", false);
     }
 
     private static void deposit() {

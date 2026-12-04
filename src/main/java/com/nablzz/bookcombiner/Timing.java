@@ -53,11 +53,27 @@ public final class Timing {
         if (!auto()) return;
         Config c = Config.I;
         if (retriesUsed > 0) c.learnedDelayMs = (int) Math.min(800, c.learnedDelayMs + 25L * retriesUsed);
-        else c.learnedDelayMs = Math.max(0, c.learnedDelayMs - 5);
+        else {
+            c.learnedDelayMs = Math.max(0, c.learnedDelayMs - 5);
+            c.learnedGapMs = Math.max(0, c.learnedGapMs - 1); // creep back towards full speed
+        }
+    }
+
+    /** Extra wait added to every click, learned from Hypixel's "Slow down" message. */
+    public static int extraGap() {
+        return auto() ? Config.I.learnedGapMs : 0;
+    }
+
+    /** Hypixel rejected clicks for being too fast: click slower and wait longer before combining. */
+    public static void slowedDown() {
+        Config c = Config.I;
+        c.learnedGapMs = Math.min(300, c.learnedGapMs + 25);
+        c.learnedDelayMs = Math.min(800, c.learnedDelayMs + 50);
+        Config.save();
     }
 
     public static String describe() {
-        return auto() ? "ping ~" + ping() + " ms, learned delay " + Config.I.learnedDelayMs + " ms" : "manual timing";
+        return auto() ? "ping ~" + ping() + " ms, learned delay " + Config.I.learnedDelayMs + " ms, +" + Config.I.learnedGapMs + " ms/click" : "manual timing";
     }
 
     private static long clamp(long v, long lo, long hi) {

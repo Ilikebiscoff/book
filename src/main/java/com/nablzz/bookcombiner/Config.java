@@ -24,7 +24,7 @@ public final class Config {
     public int turnMs = 160, clickGapMs = 45, combineDelayMs = 0, timeoutMs = 4000;
     public int shiftClickMs = 25;           // time per book moved with shift-click (0.025 s)
     public boolean autoTiming = true;
-    public int learnedPingMs = 0, learnedDelayMs = 0;
+    public int learnedPingMs = 0, learnedDelayMs = 0, learnedGapMs = 0;
 
     // prices: false = instant buy/sell, true = buy order / sell offer
     public boolean useOrders = false;
@@ -35,6 +35,8 @@ public final class Config {
 
     /** Learned from the game: enchant (normalized) -> highest level the anvil will make. */
     public java.util.Map<String, Integer> anvilCap = new java.util.HashMap<>();
+    /** 2 = caps learned by the GUI-scanning anvil; older ones were often lag (Hypixel's "Slow down") and are dropped. */
+    public int capVersion = 2;
 
     public int anvilCap(String enchant) {
         if (anvilCap == null) anvilCap = new java.util.HashMap<>();
@@ -62,6 +64,11 @@ public final class Config {
             if (Files.isRegularFile(file())) {
                 Config c = GSON.fromJson(Files.readString(file()), Config.class);
                 if (c != null) I = c;
+                if (I.capVersion < 2) {
+                    I.anvilCap = new java.util.HashMap<>();
+                    I.capVersion = 2;
+                    save();
+                }
             }
         } catch (Exception e) {
             BookCombiner.LOG.warn("Couldn't read config, using defaults", e);
