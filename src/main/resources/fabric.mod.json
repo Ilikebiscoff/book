@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "bookcombiner",
+  "version": "${version}",
+  "name": "Book Combiner",
+  "description": "Hypixel SkyBlock: combines enchanted books 16 -> 1 at an anvil, with a settings screen, Bazaar profit tracker and auto-updater.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.nablzz.bookcombiner.BookCombiner"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "26.3.*",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
