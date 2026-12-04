@@ -16,7 +16,7 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
-/** /bookmacro: settings on the left, controls + live stats + profit on the right. */
+/** /book: settings on the left, controls + live stats + profit on the right. */
 public class BookScreen extends Screen {
     private static final int W = 384, H = 266, COL = 178, ROW = 22;
     private static final int[] BOOKS_PER_RUN = {2, 4, 8, 16, 32, 64};
@@ -132,7 +132,7 @@ public class BookScreen extends Screen {
         if (h instanceof BlockHitResult b && h.getType() == HitResult.Type.BLOCK) {
             set.accept(Config.arr(b.getBlockPos()));
         } else {
-            Macro.say("§cLook at the block first (close this screen, aim, then /bookmacro).");
+            Macro.say("§cLook at the block first (close this screen, aim, then /book).");
         }
     }
 

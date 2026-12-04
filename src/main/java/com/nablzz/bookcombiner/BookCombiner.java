@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Book Combiner: /bookmacro opens the screen. Also /bookmacro catalogue | start [runs] | stop | pause | profit | update [check].
+ * Book Combiner: /book opens the screen. Also /book catalogue | start [runs] | stop | pause | profit | update [check].
  * END stops, HOME pauses (they work inside menus too).
  */
 public class BookCombiner implements ClientModInitializer {
@@ -39,7 +39,7 @@ public class BookCombiner implements ClientModInitializer {
         ClientPlayConnectionEvents.JOIN.register((h, s, mc) -> Updater.onJoin());
         ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> mc.execute(() -> Macro.stop("Disconnected.", false)));
 
-        ClientCommandRegistrationCallback.EVENT.register((d, reg) -> d.register(ClientCommands.literal("bookmacro")
+        ClientCommandRegistrationCallback.EVENT.register((d, reg) -> d.register(ClientCommands.literal("book")
                 .executes(c -> {
                     openScreen = true;
                     return 1;
@@ -98,7 +98,7 @@ public class BookCombiner implements ClientModInitializer {
     private static void printProfit() {
         Config c = Config.I;
         if (c.enchant.isEmpty()) {
-            Macro.say("§cPick a book in /bookmacro first.");
+            Macro.say("§cPick a book in /book first.");
             return;
         }
         int shown = 0;

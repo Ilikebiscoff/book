@@ -31,7 +31,7 @@ import java.util.zip.ZipFile;
 
 /**
  * Auto-updater (on by default, toggle in the screen). Looks at the {@code latest-build} release of the GitHub repo, tells you in chat when
- * a newer jar exists, and {@code /bookmacro update} (or auto-update on join) downloads it into the mods folder (hash-checked against the
+ * a newer jar exists, and {@code /book update} (or auto-update on join) downloads it into the mods folder (hash-checked against the
  * release digest). The old jar is removed when the game closes, so the next launch runs the new code.
  * Nothing downloaded is ever executed here.
  */
@@ -83,7 +83,7 @@ public final class Updater {
 
     public static String versionInfo() {
         Latest l = latest;
-        return "Installed: " + currentVersion() + (l == null ? " (latest not checked yet: /bookmacro update check)"
+        return "Installed: " + currentVersion() + (l == null ? " (latest not checked yet: /book update check)"
                 : ", latest build: " + l.name());
     }
 
@@ -103,7 +103,7 @@ public final class Updater {
             return;
         }
         if (!download) {
-            say("Update available: " + l.name() + " (you have " + currentVersion() + "). Run /bookmacro update to download it.");
+            say("Update available: " + l.name() + " (you have " + currentVersion() + "). Run /book update to download it.");
             return;
         }
         say("Downloading " + l.name() + " ...");
