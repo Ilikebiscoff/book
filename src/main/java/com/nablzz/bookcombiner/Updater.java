@@ -39,6 +39,8 @@ public final class Updater {
     private Updater() {}
 
     private static final String MOD_ID = "bookcombiner";
+    /** Plain release download links: no GitHub API, so no 60-requests-an-hour limit. */
+    private static final String DOWNLOADS = "https://github.com/Ilikebiscoff/book/releases/download/latest-build/";
     private static final String API = "https://api.github.com/repos/Ilikebiscoff/book/releases/tags/latest-build";
     private static final Pattern ASSET = Pattern.compile("^book-combiner-(\\d+)\\.(\\d+)\\.(\\d+)\\.jar$");
     private static final long MAX_BYTES = 32L * 1024 * 1024;
@@ -72,7 +74,7 @@ public final class Updater {
             try {
                 work(quiet, download);
             } catch (Exception e) {
-                if (!quiet) say("Update failed: " + e);
+                if (!quiet) say("Update failed: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
             } finally {
                 busy.set(false);
             }
@@ -110,13 +112,38 @@ public final class Updater {
         install(l, jar);
     }
 
+    /** latest.json (written by CI next to the jar): {"name": ..., "size": ..., "sha256": ...}. */
     private static Latest fetchLatest() throws Exception {
+        HttpRequest jr = HttpRequest.newBuilder(URI.create(DOWNLOADS + "latest.json"))
+                .header("User-Agent", "book-combiner-updater")
+                .timeout(Duration.ofSeconds(15)).GET().build();
+        HttpResponse<String> r0 = HTTP.send(jr, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (r0.statusCode() == 200) {
+            JsonObject o = JsonParser.parseString(r0.body()).getAsJsonObject();
+            String name = o.get("name").getAsString();
+            Matcher m = ASSET.matcher(name);
+            if (!m.matches()) throw new IllegalStateException("latest.json names an unexpected file: " + name);
+            return new Latest(name, Integer.parseInt(m.group(3)), o.get("size").getAsLong(),
+                    "sha256:" + o.get("sha256").getAsString(), DOWNLOADS + name);
+        }
+        if (r0.statusCode() != 404) throw busyOrHttp(r0.statusCode());
+        return fetchFromApi(); // releases made before latest.json existed
+    }
+
+    private static IllegalStateException busyOrHttp(int code) {
+        if (code == 403 || code == 429)
+            return new IllegalStateException("GitHub is limiting requests from your connection right now (HTTP " + code
+                    + "). It resets within the hour; the mod checks again next time you join.");
+        return new IllegalStateException("GitHub answered HTTP " + code);
+    }
+
+    private static Latest fetchFromApi() throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create(API))
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "book-combiner-updater")
                 .timeout(Duration.ofSeconds(15)).GET().build();
         HttpResponse<String> r = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (r.statusCode() != 200) throw new IllegalStateException("GitHub answered HTTP " + r.statusCode());
+        if (r.statusCode() != 200) throw busyOrHttp(r.statusCode());
         JsonArray assets = JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("assets");
         for (JsonElement el : assets) {
             JsonObject a = el.getAsJsonObject();

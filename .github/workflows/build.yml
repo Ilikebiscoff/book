@@ -44,6 +44,9 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-build" || true
-          gh release create latest-build build/libs/book-combiner-*[0-9].jar \
+          jar=$(ls build/libs/book-combiner-*[0-9].jar)
+          printf '{"name":"%s","size":%s,"sha256":"%s"}\n' "$(basename "$jar")" "$(stat -c %s "$jar")" "$(sha256sum "$jar" | cut -d' ' -f1)" > latest.json
+          cat latest.json
+          gh release create latest-build "$jar" latest.json \
             --prerelease --title "Latest build" --target "$GITHUB_SHA" \
             --notes "Automatic build of $GITHUB_SHA"
