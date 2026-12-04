@@ -33,7 +33,7 @@ public final class Macro {
 
     /** measure: time this step as a server round trip. after: told how many retries the step needed. */
     private record Step(String name, Runnable act, BooleanSupplier done, long timeout, int[] retries, int maxRetries,
-                        boolean click, boolean measure, IntConsumer after) {}
+                        boolean click, boolean measure, IntConsumer after, long gap) {}
 
     private static final Deque<Step> queue = new ArrayDeque<>();
     private static Step cur;
@@ -161,7 +161,7 @@ public final class Macro {
             cur = queue.pollFirst();
             t0 = now;
             status = cur.name;
-            if (cur.click) nextClick = now + Config.I.clickGapMs;
+            if (cur.click) nextClick = now + cur.gap;
             if (cur.act != null) cur.act.run();
             return;
         }
@@ -187,17 +187,19 @@ public final class Macro {
     }
 
     private static Step s(String name, Runnable act, BooleanSupplier done, long timeout, int retries, boolean click) {
-        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, false, null);
+        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, false, null, Config.I.clickGapMs);
     }
 
     /** A step the server has to answer: timed for the ping average. */
     private static Step server(String name, Runnable act, BooleanSupplier done, long timeout, int retries, boolean click,
                                IntConsumer after) {
-        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, true, after);
+        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, true, after, Config.I.clickGapMs);
     }
 
+    /** Shift-clicks (moving books) use the shift-click gap, 25 ms by default; every other click the click gap. */
     private static Step click(String name, int slot, ContainerInput kind, BooleanSupplier done) {
-        return s(name, () -> clickSlot(slot, kind), done, Timing.serverTimeout(), 0, true);
+        long gap = kind == ContainerInput.QUICK_MOVE ? Config.I.shiftClickMs : Config.I.clickGapMs;
+        return new Step(name, () -> clickSlot(slot, kind), done, Timing.serverTimeout(), new int[]{0}, 0, true, false, null, gap);
     }
 
     private static void first(List<Step> steps) {
@@ -335,8 +337,9 @@ public final class Macro {
                 server(PREVIEW, null, () -> Books.isBook(item(RESULT)), Math.max(2500, Timing.serverTimeout()), 0, false, null),
                 s("Waiting for server", null, () -> System.currentTimeMillis() - t0 >= Timing.combineDelay(), 60_000, 0, false),
                 // re-clicks quickly if the server ignored it; each re-click teaches Timing a longer delay
-                server("Combining", () -> clickSlot(COMBINE, ContainerInput.PICKUP), Macro::combined,
-                        Timing.anvilRetry(), 6, true, Timing::combineDone),
+                // ONE normal left click on the anvil. It's only clicked again if, after a ping-based wait, both
+                // books are still sitting there (the server ignored the click) - never once the combine went through.
+                server("Combining", Macro::clickAnvil, Macro::combined, Timing.anvilRetry(), 6, true, Timing::combineDone),
                 click("Taking result", RESULT, ContainerInput.PICKUP, () -> Books.isBook(carried()) || stored()),
                 s("Taking result", Macro::storeCarried, Macro::stored, Timing.serverTimeout(), 0, true),
                 s("Combining", Macro::combine, () -> true)));
@@ -360,6 +363,12 @@ public final class Macro {
         stop("The anvil won't combine two " + c.enchant + " " + Books.roman(combining) + " books (no result appeared). "
                 + "Saved: the catalogue now stops " + c.enchant + " at " + Books.roman(combining)
                 + ". If that was just lag, reset it in the catalogue.", false);
+    }
+
+    private static void clickAnvil() {
+        if (Books.isBook(item(LEFT)) && Books.isBook(item(RIGHT)) && carried().isEmpty()) {
+            clickSlot(COMBINE, ContainerInput.PICKUP); // PICKUP + button 0 = a single left click
+        }
     }
 
     private static boolean combined() {

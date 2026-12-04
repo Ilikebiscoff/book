@@ -22,6 +22,7 @@ public final class Config {
 
     // speed (auto timing learns ping + the combine delay; combineDelayMs is added on top)
     public int turnMs = 160, clickGapMs = 45, combineDelayMs = 0, timeoutMs = 4000;
+    public int shiftClickMs = 25;           // time per book moved with shift-click (0.025 s)
     public boolean autoTiming = true;
     public int learnedPingMs = 0, learnedDelayMs = 0;
 

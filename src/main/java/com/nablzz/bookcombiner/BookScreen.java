@@ -80,7 +80,8 @@ public class BookScreen extends Screen {
         y += ROW;
         addRenderableWidget(new Slider(lx, y, COL, "Turn speed", 50, 500, " ms", () -> c.turnMs, v -> c.turnMs = v));
         y += ROW;
-        addRenderableWidget(new Slider(lx, y, COL, "Click gap", 0, 200, " ms", () -> c.clickGapMs, v -> c.clickGapMs = v));
+        addRenderableWidget(new Slider(lx, y, half, "Click", 0, 200, " ms", () -> c.clickGapMs, v -> c.clickGapMs = v));
+        addRenderableWidget(new Slider(lx + half + 4, y, half, "Shift", 0, 200, " ms", () -> c.shiftClickMs, v -> c.shiftClickMs = v));
         y += ROW;
         addRenderableWidget(new Slider(lx, y, COL, "Combine delay", 0, 500, " ms", () -> c.combineDelayMs, v -> c.combineDelayMs = v));
         y += ROW;

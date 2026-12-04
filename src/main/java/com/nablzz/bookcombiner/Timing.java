@@ -40,7 +40,7 @@ public final class Timing {
 
     /** How soon to click the anvil again if the server ignored the click. */
     public static long anvilRetry() {
-        return auto() ? clamp(ping() * 2L + 120, 200, 1500) : 1500;
+        return auto() ? clamp(ping() * 3L + 250, 400, 1500) : 1500;
     }
 
     /** Extra wait after the preview appears before clicking the anvil. */
