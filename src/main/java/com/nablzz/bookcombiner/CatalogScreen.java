@@ -54,6 +54,16 @@ public class CatalogScreen extends Screen {
         x += button(x, y, 72, "Stock ≥ " + c.catMinStock, () -> c.catMinStock = next(MIN_STOCK, c.catMinStock)) + gap;
         x += button(x, y, 80, "Sells/d ≥ " + c.catMinDaily, () -> c.catMinDaily = next(MIN_DAILY, c.catMinDaily)) + gap;
         x += button(x, y, 70, "Losses " + (c.catHideLoss ? "§7hidden" : "§cshown"), () -> c.catHideLoss = !c.catHideLoss) + gap;
+        addRenderableWidget(Button.builder(Component.literal("Drop-only " + (c.catHideSuspicious ? "§7hidden" : "§eshown")), b -> {
+            c.catHideSuspicious = !c.catHideSuspicious;
+            Config.save();
+            rebuildWidgets();
+        }).bounds(wx + 8, wy + H - 26, 96, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Reset learned limits (" + c.anvilCap.size() + ")"), b -> {
+            c.anvilCap.clear();
+            Config.save();
+            rebuildWidgets();
+        }).bounds(wx + 108, wy + H - 26, 150, 20).build());
         x += button(x, y, 78, c.useOrders ? "Prices: orders" : "Prices: instant", () -> c.useOrders = !c.useOrders) + gap;
         button(x, y, wx + W - 8 - x, "Back", this::onClose);
         builtAt = 0;
@@ -74,7 +84,7 @@ public class CatalogScreen extends Screen {
     }
 
     private int visibleRows() {
-        return (H - TOP - 22) / ROW;
+        return (H - TOP - 44) / ROW;
     }
 
     // ---- input ---------------------------------------------------------------------------------------------
@@ -87,9 +97,11 @@ public class CatalogScreen extends Screen {
                 && i < (int) scroll + visibleRows()) {
             Bazaar.Craft cr = rows.get(i);
             Config.I.enchant = cr.enchant();
+            Config.I.startLevel = cr.from();
+            Config.I.booksPerRun = cr.books();
             Config.save();
-            Macro.say("Selected §e" + cr.enchant() + "§f (" + Books.roman(cr.from()) + " → "
-                    + Books.roman(Math.min(10, cr.to())) + ", " + Books.coins(cr.profit()) + " per run)");
+            Macro.say("Selected §e" + cr.enchant() + "§f: " + cr.books() + "× " + Books.roman(cr.from()) + " → "
+                    + Books.roman(Math.min(10, cr.to())) + " (" + Books.coins(cr.profit()) + " per run)");
             onClose();
             return true;
         }
@@ -113,8 +125,8 @@ public class CatalogScreen extends Screen {
         Ui.hgrad(g, wx + 6, wy + 1, W - 12, 2, Ui.accent, Ui.withAlpha(Ui.accent, 0));
         Ui.bold(g, "Book catalogue", wx + 8, wy + 9, Ui.TEXT);
         Config c = Config.I;
-        Ui.textR(g, c.booksPerRun + " books/run, " + (c.useOrders ? "order" : "instant") + " prices, -" + c.taxPct
-                + "% tax", wx + W - 8, wy + 9, Ui.DIM);
+        Ui.textR(g, "best route to each book's highest level, " + (c.useOrders ? "order" : "instant") + " prices, -"
+                + c.taxPct + "% tax", wx + W - 8, wy + 9, Ui.DIM);
     }
 
     @Override
@@ -142,26 +154,27 @@ public class CatalogScreen extends Screen {
             Ui.text(g, "No books match these filters. Lower \"Stock\" or \"Sells/d\", or show losses.", wx + 8, y + 4, Ui.MUTED);
             return;
         }
-        int n = Config.I.booksPerRun;
         int first = (int) scroll, last = Math.min(rows.size(), first + visibleRows());
         for (int i = first; i < last; i++) {
             Bazaar.Craft cr = rows.get(i);
             boolean hover = mx >= wx && mx < wx + W && my >= y && my < y + ROW;
             boolean selected = Books.norm(cr.enchant()).equals(Books.norm(Config.I.enchant));
+            int n = cr.books();
             if (hover || selected) Ui.fill(g, wx + 4, y - 1, W - 8, ROW, hover ? Ui.CARD_HI : Ui.CARD);
-            String name = cr.enchant() + " " + Books.roman(cr.from()) + "→" + Books.roman(Math.min(10, cr.to()));
+            String route = " " + Books.roman(cr.from()) + "→" + Books.roman(Math.min(10, cr.to())) + " ×" + n;
+            String name = Ui.fit(cr.enchant(), COLX[1] - COLX[0] - 4 - Ui.tw(route)) + route;
             int pc = cr.profit() >= 0 ? Ui.GOOD : Ui.BAD;
-            Ui.text(g, Ui.fit(name, COLX[1] - COLX[0] - 4), wx + COLX[0], y, Ui.TEXT);
+            Ui.text(g, Ui.fit(name, COLX[1] - COLX[0] - 4), wx + COLX[0], y, cr.suspicious() ? Ui.WARN : Ui.TEXT);
             Ui.text(g, Books.coins(cr.profit()), wx + COLX[1], y, pc);
             Ui.text(g, String.format(Locale.ROOT, "%.0f%%", cr.roi()), wx + COLX[2], y, pc);
             Ui.text(g, Books.coins(cr.cost()), wx + COLX[3], y, Ui.MUTED);
             Ui.text(g, Books.coins(cr.inStock()), wx + COLX[4], y, cr.inStock() >= n ? Ui.TEXT : Ui.WARN);
             Ui.text(g, Books.coins(cr.inPerDay()), wx + COLX[5], y, Ui.MUTED);
             Ui.text(g, Books.coins(cr.outPerDay()), wx + COLX[6], y, cr.outPerDay() >= 1 ? Ui.TEXT : Ui.WARN);
-            Ui.text(g, Books.coins(cr.profitPerDay(n)), wx + COLX[7], y, Ui.GOOD);
+            Ui.text(g, Books.coins(cr.profitPerDay()), wx + COLX[7], y, Ui.GOOD);
             y += ROW;
         }
-        Ui.text(g, Ui.fit(rows.size() + " books · scroll · click a row to select it · Profit/d = profit × runs/day"
-                + " the market can absorb", W - 16), wx + 8, wy + H - 14, Ui.DIM);
+        Ui.text(g, Ui.fit(rows.size() + " of " + Bazaar.lastTotal + " books · scroll · click a row to select it · Profit/d = profit × runs/day"
+                + " the market can absorb", W - 16), wx + 8, wy + H - 38, Ui.DIM);
     }
 }

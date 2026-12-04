@@ -39,7 +39,7 @@ public final class Macro {
     private static Step cur;
     private static long t0, nextClick, sessionStart, cycleStart;
     private static boolean running, paused;
-    private static int limit, made, level, before;
+    private static int limit, made, level, before, combining;
     private static double coins;
     public static volatile String status = "Idle";
     private static volatile String chatError;
@@ -174,7 +174,8 @@ public final class Macro {
                 queue.addFirst(cur);
                 cur = null;
             } else {
-                stop("Server didn't respond at: " + cur.name, false);
+                if (cur.name.equals(PREVIEW)) learnCap();
+                else stop("Server didn't respond at: " + cur.name, false);
             }
         }
     }
@@ -258,13 +259,14 @@ public final class Macro {
         TreeMap<Integer, List<Integer>> byLevel = books(0, size());
         int lvl = 0;
         for (var e : byLevel.entrySet()) {
-            if (e.getValue().size() >= need) {
+            if (e.getValue().size() >= need && (c.startLevel <= 0 || e.getKey() == c.startLevel)) {
                 lvl = e.getKey();
                 break;
             }
         }
         if (lvl == 0) {
-            stop("No " + need + " " + c.enchant + " books of one level left in the input chest. All done!", true);
+            String which = c.startLevel > 0 ? " " + Books.roman(c.startLevel) : " of one level";
+            stop("No " + need + " " + c.enchant + which + " books left in the input chest. All done!", true);
             return;
         }
         if (freeSlots().size() < need) {
@@ -320,6 +322,7 @@ public final class Macro {
             return;
         }
         before = count();
+        combining = levelOf(mine, pair);
         int a = pair.get(0), b = pair.get(1);
         BooleanSupplier holding = () -> !carried().isEmpty();
         first(List.of(
@@ -328,7 +331,8 @@ public final class Macro {
                 click("Placing books", b, ContainerInput.PICKUP, holding),
                 click("Placing books", RIGHT, ContainerInput.PICKUP, () -> carried().isEmpty() && Books.isBook(item(RIGHT))),
                 // PING WAIT: Hypixel only shows the preview once the server has accepted both books.
-                server("Waiting for server", null, () -> Books.isBook(item(RESULT)), Timing.serverTimeout(), 0, false, null),
+                // no preview at all = Hypixel won't combine these two books (or the server lagged badly)
+                server(PREVIEW, null, () -> Books.isBook(item(RESULT)), Math.max(2500, Timing.serverTimeout()), 0, false, null),
                 s("Waiting for server", null, () -> System.currentTimeMillis() - t0 >= Timing.combineDelay(), 60_000, 0, false),
                 // re-clicks quickly if the server ignored it; each re-click teaches Timing a longer delay
                 server("Combining", () -> clickSlot(COMBINE, ContainerInput.PICKUP), Macro::combined,
@@ -336,6 +340,26 @@ public final class Macro {
                 click("Taking result", RESULT, ContainerInput.PICKUP, () -> Books.isBook(carried()) || stored()),
                 s("Taking result", Macro::storeCarried, Macro::stored, Timing.serverTimeout(), 0, true),
                 s("Combining", Macro::combine, () -> true)));
+    }
+
+    private static final String PREVIEW = "Waiting for preview";
+
+    private static int levelOf(TreeMap<Integer, List<Integer>> m, List<Integer> pair) {
+        for (var e : m.entrySet()) if (e.getValue() == pair) return e.getKey();
+        return 0;
+    }
+
+    /** The anvil showed no result for two books of level {@code combining}: remember the limit for this enchant. */
+    private static void learnCap() {
+        Config c = Config.I;
+        if (combining > 0) {
+            c.anvilCap(c.enchant); // makes sure the map exists
+            c.anvilCap.put(Books.norm(c.enchant), combining);
+            Config.save();
+        }
+        stop("The anvil won't combine two " + c.enchant + " " + Books.roman(combining) + " books (no result appeared). "
+                + "Saved: the catalogue now stops " + c.enchant + " at " + Books.roman(combining)
+                + ". If that was just lag, reset it in the catalogue.", false);
     }
 
     private static boolean combined() {

@@ -18,6 +18,7 @@ public final class Config {
     public int[] input, output, anvil;      // block positions, null = not set
     public boolean usePlacedAnvil = false;  // false = /anvil command, true = right-click a placed anvil
     public int booksPerRun = 16;            // 16 -> +4 levels (I->V, VI->X)
+    public int startLevel = 0;              // level of the books to take; 0 = lowest level with enough books
 
     // speed (auto timing learns ping + the combine delay; combineDelayMs is added on top)
     public int turnMs = 160, clickGapMs = 45, combineDelayMs = 0, timeoutMs = 4000;
@@ -29,7 +30,15 @@ public final class Config {
 
     // catalogue filters / sort
     public int catMinStock = 64, catMinDaily = 5, catSort = 0;
-    public boolean catHideLoss = true;
+    public boolean catHideLoss = true, catHideSuspicious = true;
+
+    /** Learned from the game: enchant (normalized) -> highest level the anvil will make. */
+    public java.util.Map<String, Integer> anvilCap = new java.util.HashMap<>();
+
+    public int anvilCap(String enchant) {
+        if (anvilCap == null) anvilCap = new java.util.HashMap<>();
+        return anvilCap.getOrDefault(Books.norm(enchant), 10);
+    }
 
     // safety / profit
     public boolean profitGuard = true;

@@ -52,7 +52,11 @@ public class BookScreen extends Screen {
         book.setMaxLength(40);
         book.setHint(Component.literal("Book, e.g. Ultimate Wise"));
         book.setValue(c.enchant);
-        book.setResponder(v -> c.enchant = Config.titleCase(v));
+        book.setResponder(v -> {
+            String t = Config.titleCase(v);
+            if (!t.equals(c.enchant)) c.startLevel = 0; // typed a different book: take its lowest level
+            c.enchant = t;
+        });
         addRenderableWidget(book);
         y += ROW;
         button(lx, y, COL, "Input chest: " + Config.show(c.input), () -> setPos(p -> c.input = p));
@@ -65,7 +69,11 @@ public class BookScreen extends Screen {
             c.usePlacedAnvil = true;
         }));
         y += ROW;
-        button(lx, y, half, "Books/run: " + c.booksPerRun, () -> c.booksPerRun = next(BOOKS_PER_RUN, c.booksPerRun));
+        button(lx, y, half, c.booksPerRun + "× " + (c.startLevel > 0 ? Books.roman(c.startLevel) + "→"
+                + Books.roman(Math.min(10, c.startLevel + Books.steps(c.booksPerRun))) : "lowest"), () -> {
+            c.booksPerRun = next(BOOKS_PER_RUN, c.booksPerRun);
+            c.startLevel = 0;
+        });
         EditBox minProfit = number(lx + half + 4, y, half, "Min profit", String.valueOf((long) c.minProfit),
                 v -> c.minProfit = v);
         addRenderableWidget(minProfit);

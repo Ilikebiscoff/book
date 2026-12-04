@@ -40,19 +40,27 @@ public final class Bazaar {
     public record Quote(double buyPrice, long stock, long instaBuysWeek, double sellPrice, long demand, long instaSellsWeek) {}
 
     /** One run (n books of {@code from} -> one book of {@code to}) priced in the current price mode. */
-    public record Craft(String enchant, int from, int to, double cost, double value, double profit,
+    public record Craft(String enchant, int from, int to, int books, double cost, double value, double profit,
                         long inStock, double inPerDay, long outDemand, double outPerDay) {
         public double roi() {
             return cost > 0 ? profit / cost * 100 : 0;
         }
 
-        /** Runs per day the market can absorb: limited by input buys and output sells. */
-        public double runsPerDay(int n) {
-            return Math.min(inPerDay / n, outPerDay);
+        /**
+         * Over 100% return usually means the top level can't be made in an anvil (it only drops), which is why
+         * it's worth so much more than the books below it.
+         */
+        public boolean suspicious() {
+            return roi() > 100;
         }
 
-        public double profitPerDay(int n) {
-            return Math.max(0, profit) * runsPerDay(n);
+        /** Runs per day the market can absorb: limited by input buys and output sells. */
+        public double runsPerDay() {
+            return Math.min(inPerDay / books, outPerDay);
+        }
+
+        public double profitPerDay() {
+            return Math.max(0, profit) * runsPerDay();
         }
     }
 
@@ -100,10 +108,15 @@ public final class Bazaar {
     }
 
     public static Craft craft(String enchant, int lvl) {
+        return craft(enchant, lvl, Config.I.booksPerRun);
+    }
+
+    /** {@code n} books of level {@code lvl} combined into one book of level lvl + log2(n). */
+    public static Craft craft(String enchant, int lvl, int n) {
         Map<String, Quote> q = quotes;
         if (q == null || enchant.isEmpty()) return null;
         Config c = Config.I;
-        int n = c.booksPerRun, to = lvl + Books.steps(n);
+        int to = lvl + Books.steps(n);
         Quote in = q.get(id(enchant, lvl)), out = q.get(id(enchant, to));
         if (in == null || out == null) return null;
         // instant: insta-buy the inputs, insta-sell the result. orders: buy order / sell offer prices.
@@ -111,37 +124,66 @@ public final class Bazaar {
         double sell = c.useOrders ? out.buyPrice() : out.sellPrice();
         if (buy <= 0 || sell <= 0) return null;
         double cost = buy * n, value = sell * (1 - c.taxPct / 100.0);
-        return new Craft(enchant, lvl, to, cost, value, value - cost,
+        return new Craft(enchant, lvl, to, n, cost, value, value - cost,
                 in.stock(), in.instaBuysWeek() / 7.0, out.demand(), out.instaSellsWeek() / 7.0);
     }
 
-    /** Every book + level on the Bazaar that can be combined, filtered and sorted by the catalogue settings. */
+    /** Most levels a route may climb: 2^6 = 64 books, the most a run can hold. */
+    private static final int MAX_STEPS = 6;
+
+    /**
+     * Best way to make the HIGHEST level of {@code enchant} sold on the Bazaar: tries every starting level below it
+     * (2, 4, 8 ... 64 books) and keeps the most profitable route. Null if nothing can be combined.
+     */
+    public static Craft best(String enchant) {
+        Map<String, Quote> q = quotes;
+        if (q == null) return null;
+        int max = 0, cap = Config.I.anvilCap(enchant); // learned: the anvil won't go past this
+        for (int lv = 1; lv <= Math.min(10, cap); lv++) if (q.containsKey(id(enchant, lv))) max = lv;
+        Craft best = null;
+        for (int top = max; top >= 2 && best == null; top--) { // top level unpriced? use the next one down
+            for (int from = top - 1; from >= Math.max(1, top - MAX_STEPS); from--) {
+                Craft cr = craft(enchant, from, 1 << (top - from));
+                if (cr != null && (best == null || cr.profit() > best.profit())) best = cr;
+            }
+        }
+        return best;
+    }
+
+    /** Every enchanted book on the Bazaar, one row each: its best route to its highest level. */
     public static List<Craft> catalogue() {
         Map<String, Quote> q = quotes;
         List<Craft> out = new ArrayList<>();
         if (q == null) return out;
         Config c = Config.I;
+        java.util.Set<String> names = new java.util.TreeSet<>();
         for (String id : q.keySet()) {
             Matcher m = BOOK_ID.matcher(id);
-            if (!m.matches()) continue;
-            String name = Config.titleCase(m.group(1).replace('_', ' '));
-            Craft cr = craft(name, Integer.parseInt(m.group(2)));
+            if (m.matches()) names.add(Config.titleCase(m.group(1).replace('_', ' ')));
+        }
+        for (String name : names) {
+            Craft cr = best(name);
             if (cr == null) continue;
             if (c.catHideLoss && cr.profit() <= 0) continue;
+            if (c.catHideSuspicious && cr.suspicious()) continue;
             if (cr.inStock() < c.catMinStock || cr.outPerDay() < c.catMinDaily) continue;
             out.add(cr);
         }
-        int n = c.booksPerRun;
         Comparator<Craft> by = switch (SORTS[Math.floorMod(c.catSort, SORTS.length)]) {
-            case "Profit/day" -> Comparator.comparingDouble(cr -> cr.profitPerDay(n));
+            case "Profit/day" -> Comparator.comparingDouble(Craft::profitPerDay);
             case "ROI %" -> Comparator.comparingDouble(Craft::roi);
             case "Stock" -> Comparator.comparingDouble(Craft::inStock);
             case "Sells/day" -> Comparator.comparingDouble(Craft::outPerDay);
             default -> Comparator.comparingDouble(Craft::profit);
         };
+        // every enchant has a row; "every book" = also count the ones with no combine route
+        lastTotal = names.size();
         out.sort(by.reversed());
         return out;
     }
+
+    /** Number of different enchanted books on the Bazaar at the last catalogue build. */
+    public static volatile int lastTotal;
 
     public static final String[] SORTS = {"Profit", "Profit/day", "ROI %", "Stock", "Sells/day"};
 }
