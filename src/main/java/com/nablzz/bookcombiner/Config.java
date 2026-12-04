@@ -36,7 +36,7 @@ public final class Config {
     /** Learned from the game: enchant (normalized) -> highest level the anvil will make. */
     public java.util.Map<String, Integer> anvilCap = new java.util.HashMap<>();
     /** 2 = caps learned by the GUI-scanning anvil; older ones were often lag (Hypixel's "Slow down") and are dropped. */
-    public int capVersion = 2;
+    public int capVersion = 0;
 
     public int anvilCap(String enchant) {
         if (anvilCap == null) anvilCap = new java.util.HashMap<>();
