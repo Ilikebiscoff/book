@@ -18,12 +18,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Book Combiner: /bookmacro opens the screen. Also /bookmacro start [runs] | stop | pause | profit | update [check].
+ * Book Combiner: /bookmacro opens the screen. Also /bookmacro catalogue | start [runs] | stop | pause | profit | update [check].
  * END stops, HOME pauses (they work inside menus too).
  */
 public class BookCombiner implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("bookcombiner");
-    private static boolean openScreen, showProfit, endWasDown, homeWasDown;
+    private static boolean openScreen, openCatalog, showProfit, endWasDown, homeWasDown;
 
     @Override
     public void onInitializeClient() {
@@ -48,6 +48,10 @@ public class BookCombiner implements ClientModInitializer {
                         .executes(c -> run(() -> Macro.start(0)))
                         .then(ClientCommands.argument("runs", IntegerArgumentType.integer(1))
                                 .executes(c -> run(() -> Macro.start(IntegerArgumentType.getInteger(c, "runs"))))))
+                .then(ClientCommands.literal("catalogue").executes(c -> {
+                    openCatalog = true;
+                    return 1;
+                }))
                 .then(ClientCommands.literal("stop").executes(c -> run(() -> Macro.stop("Stopped.", true))))
                 .then(ClientCommands.literal("pause").executes(c -> run(Macro::togglePause)))
                 .then(ClientCommands.literal("profit").executes(c -> run(() -> {
@@ -68,12 +72,12 @@ public class BookCombiner implements ClientModInitializer {
         Macro.frame();
         if (mc.player == null) return;
         var screen = mc.gui.screen();
-        if (openScreen) {
+        if (openScreen || openCatalog) {
             if (screen == null) {
-                openScreen = false;
-                mc.gui.setScreen(new BookScreen());
+                mc.gui.setScreen(openCatalog ? new CatalogScreen() : new BookScreen());
+                openScreen = openCatalog = false;
             } else if (!(screen instanceof ChatScreen)) {
-                openScreen = false;
+                openScreen = openCatalog = false;
             }
         }
         if (showProfit && Bazaar.ready()) {

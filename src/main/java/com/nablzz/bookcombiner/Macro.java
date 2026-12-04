@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /**
  * The combiner. A queue of steps; each step does one thing (a click, a turn, a command) and then waits until the
@@ -30,7 +31,9 @@ public final class Macro {
     // Hypixel anvil menu (6-row chest GUI)
     private static final int LEFT = 29, RIGHT = 33, COMBINE = 22, RESULT = 13;
 
-    private record Step(String name, Runnable act, BooleanSupplier done, long timeout, int[] retries, boolean click) {}
+    /** measure: time this step as a server round trip. after: told how many retries the step needed. */
+    private record Step(String name, Runnable act, BooleanSupplier done, long timeout, int[] retries, int maxRetries,
+                        boolean click, boolean measure, IntConsumer after) {}
 
     private static final Deque<Step> queue = new ArrayDeque<>();
     private static Step cur;
@@ -163,6 +166,8 @@ public final class Macro {
             return;
         }
         if (cur.done.getAsBoolean()) {
+            if (cur.measure) Timing.sample(now - t0);
+            if (cur.after != null) cur.after.accept(cur.maxRetries - cur.retries[0]);
             cur = null;
         } else if (now - t0 > cur.timeout) {
             if (cur.retries[0]-- > 0) {
@@ -177,15 +182,21 @@ public final class Macro {
     // ---- step builders --------------------------------------------------------------------------------
 
     private static Step s(String name, Runnable act, BooleanSupplier done) {
-        return new Step(name, act, done, Config.I.timeoutMs, new int[]{0}, false);
+        return s(name, act, done, Timing.serverTimeout(), 0, false);
     }
 
     private static Step s(String name, Runnable act, BooleanSupplier done, long timeout, int retries, boolean click) {
-        return new Step(name, act, done, timeout, new int[]{retries}, click);
+        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, false, null);
+    }
+
+    /** A step the server has to answer: timed for the ping average. */
+    private static Step server(String name, Runnable act, BooleanSupplier done, long timeout, int retries, boolean click,
+                               IntConsumer after) {
+        return new Step(name, act, done, timeout, new int[]{retries}, retries, click, true, after);
     }
 
     private static Step click(String name, int slot, ContainerInput kind, BooleanSupplier done) {
-        return s(name, () -> clickSlot(slot, kind), done, Config.I.timeoutMs, 0, true);
+        return s(name, () -> clickSlot(slot, kind), done, Timing.serverTimeout(), 0, true);
     }
 
     private static void first(List<Step> steps) {
@@ -203,8 +214,8 @@ public final class Macro {
         BlockPos pos = Config.pos(where);
         List<Step> l = new ArrayList<>();
         l.add(s("Turning to " + what, () -> Aim.turnTo(pos, Config.I.turnMs), () -> Aim.lookingAt(pos) != null, 1500, 1, false));
-        l.add(s("Opening " + what, () -> use(pos), () -> open() && menu().getStateId() != 0 && menuOk.getAsBoolean(),
-                Config.I.timeoutMs, 2, true));
+        l.add(server("Opening " + what, () -> use(pos), () -> open() && menu().getStateId() != 0 && menuOk.getAsBoolean(),
+                Timing.serverTimeout(), 2, true, null));
         l.add(s(what, then, () -> true));
         return l;
     }
@@ -282,8 +293,8 @@ public final class Macro {
         if (c.usePlacedAnvil) {
             queue.addAll(visit("anvil", c.anvil, Macro::anvilReady, Macro::combine));
         } else {
-            queue.add(s("/anvil", () -> Minecraft.getInstance().player.connection.sendCommand("anvil"),
-                    Macro::anvilReady, c.timeoutMs, 1, true));
+            queue.add(server("/anvil", () -> Minecraft.getInstance().player.connection.sendCommand("anvil"),
+                    Macro::anvilReady, Timing.serverTimeout(), 1, true, null));
             queue.add(s("Combining", Macro::combine, () -> true));
         }
     }
@@ -317,11 +328,13 @@ public final class Macro {
                 click("Placing books", b, ContainerInput.PICKUP, holding),
                 click("Placing books", RIGHT, ContainerInput.PICKUP, () -> carried().isEmpty() && Books.isBook(item(RIGHT))),
                 // PING WAIT: Hypixel only shows the preview once the server has accepted both books.
-                s("Waiting for server", null, () -> Books.isBook(item(RESULT))),
-                s("Waiting for server", null, () -> System.currentTimeMillis() - t0 >= Config.I.combineDelayMs, 60_000, 0, false),
-                s("Combining", () -> clickSlot(COMBINE, ContainerInput.PICKUP), Macro::combined, 1500, 2, true),
+                server("Waiting for server", null, () -> Books.isBook(item(RESULT)), Timing.serverTimeout(), 0, false, null),
+                s("Waiting for server", null, () -> System.currentTimeMillis() - t0 >= Timing.combineDelay(), 60_000, 0, false),
+                // re-clicks quickly if the server ignored it; each re-click teaches Timing a longer delay
+                server("Combining", () -> clickSlot(COMBINE, ContainerInput.PICKUP), Macro::combined,
+                        Timing.anvilRetry(), 6, true, Timing::combineDone),
                 click("Taking result", RESULT, ContainerInput.PICKUP, () -> Books.isBook(carried()) || stored()),
-                s("Taking result", Macro::storeCarried, Macro::stored, Config.I.timeoutMs, 0, true),
+                s("Taking result", Macro::storeCarried, Macro::stored, Timing.serverTimeout(), 0, true),
                 s("Combining", Macro::combine, () -> true)));
     }
 

@@ -38,15 +38,30 @@ public final class Books {
     /** Level of {@code enchant} on this book, 0 if it's not that book. */
     public static int level(ItemStack st, String enchant) {
         if (!isBook(st) || enchant.isEmpty()) return 0;
-        String want = enchant.toLowerCase(Locale.ROOT) + " ";
+        String want = norm(enchant);
         List<String> texts = lore(st);
         texts.add(plain(st.getHoverName().getString()));
         for (String t : texts) {
-            if (!t.toLowerCase(Locale.ROOT).startsWith(want)) continue;
-            String word = t.substring(want.length()).trim().split(" ")[0];
-            for (int i = 1; i < ROMAN.length; i++) if (ROMAN[i].equals(word)) return i;
+            // "Turbo-Wheat V", "Ultimate Wise I": name words, then the level
+            String[] w = t.split("\\s+");
+            StringBuilder name = new StringBuilder();
+            for (int k = 0; k < w.length && k < 5; k++) {
+                int lv = romanValue(w[k]);
+                if (lv > 0 && k > 0 && norm(name.toString()).equals(want)) return lv;
+                name.append(w[k]);
+            }
         }
         return 0;
+    }
+
+    public static int romanValue(String s) {
+        for (int i = 1; i < ROMAN.length; i++) if (ROMAN[i].equals(s)) return i;
+        return 0;
+    }
+
+    /** "Turbo-Wheat" / "turbo wheat" / "TURBO_WHEAT" -> "turbowheat". */
+    public static String norm(String s) {
+        return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     /** How many levels a run of {@code n} books gains (16 -> 4). */

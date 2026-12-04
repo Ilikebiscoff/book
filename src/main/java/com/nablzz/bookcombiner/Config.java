@@ -19,8 +19,17 @@ public final class Config {
     public boolean usePlacedAnvil = false;  // false = /anvil command, true = right-click a placed anvil
     public int booksPerRun = 16;            // 16 -> +4 levels (I->V, VI->X)
 
-    // speed
+    // speed (auto timing learns ping + the combine delay; combineDelayMs is added on top)
     public int turnMs = 160, clickGapMs = 45, combineDelayMs = 0, timeoutMs = 4000;
+    public boolean autoTiming = true;
+    public int learnedPingMs = 0, learnedDelayMs = 0;
+
+    // prices: false = instant buy/sell, true = buy order / sell offer
+    public boolean useOrders = false;
+
+    // catalogue filters / sort
+    public int catMinStock = 64, catMinDaily = 5, catSort = 0;
+    public boolean catHideLoss = true;
 
     // safety / profit
     public boolean profitGuard = true;

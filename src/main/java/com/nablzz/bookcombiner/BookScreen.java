@@ -18,7 +18,7 @@ import java.util.function.IntSupplier;
 
 /** /bookmacro: settings on the left, controls + live stats + profit on the right. */
 public class BookScreen extends Screen {
-    private static final int W = 384, H = 244, COL = 178, ROW = 22;
+    private static final int W = 384, H = 266, COL = 178, ROW = 22;
     private static final int[] BOOKS_PER_RUN = {2, 4, 8, 16, 32, 64};
     private static int runLimit;
     private int wx, wy;
@@ -80,6 +80,9 @@ public class BookScreen extends Screen {
         button(lx, y, third, "Guard " + onOff(c.profitGuard), () -> c.profitGuard = !c.profitGuard);
         button(lx + third + 4, y, third, "HUD " + onOff(c.hud), () -> c.hud = !c.hud);
         button(lx + 2 * (third + 4), y, third, "Sound " + onOff(c.sound), () -> c.sound = !c.sound);
+        y += ROW;
+        button(lx, y, half, "§6Catalogue", () -> Minecraft.getInstance().gui.setScreen(new CatalogScreen()));
+        button(lx + half + 4, y, half, "Timing: " + (c.autoTiming ? "§aauto" : "§7manual"), () -> c.autoTiming = !c.autoTiming);
 
         // ---- right: controls
         y = wy + 26;
@@ -209,13 +212,13 @@ public class BookScreen extends Screen {
         double h = Math.max(1, c.lifeMs) / 3_600_000.0;
         l.add(new String[]{"Lifetime: " + c.lifeBooks + " books, " + Books.coins(c.lifeCoins) + " coins"});
         l.add(new String[]{String.format(java.util.Locale.ROOT, "  %.1f books/h, %s/h", c.lifeBooks / h, Books.coins(c.lifeCoins / h))});
-        l.add(new String[]{""});
+        l.add(new String[]{"Timing: " + Timing.describe(), "FF5B6272"});
         if (c.enchant.isEmpty()) {
             l.add(new String[]{"Pick a book to see Bazaar profit."});
         } else if (!Bazaar.ready()) {
             l.add(new String[]{Bazaar.error.isEmpty() ? "Loading Bazaar prices..." : Bazaar.error, "FFF87171"});
         } else {
-            l.add(new String[]{"Bazaar profit / run (instant, -" + c.taxPct + "% tax):", "FFE7E9EF"});
+            l.add(new String[]{"Profit / run (" + (c.useOrders ? "orders" : "instant") + ", -" + c.taxPct + "% tax):", "FFE7E9EF"});
             int shown = 0;
             for (int lvl = 1; lvl <= 10 && shown < 5; lvl++) {
                 Bazaar.Craft cr = Bazaar.craft(lvl);
